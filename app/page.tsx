@@ -331,23 +331,33 @@ export default function OptiRouteDispatchPage() {
                       {m.whatsapp_text}
                     </pre>
 
-                    <div className="flex items-center gap-2">
+                                        <div className="grid grid-cols-3 gap-2">
                       <button
                         onClick={() => copyManifest(m)}
-                        className="flex-1 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-lg transition cursor-pointer"
+                        className="py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold rounded-lg transition cursor-pointer"
                       >
-                        {copiedVehicle === m.vehicle_id ? '✓ Copied!' : '📋 Copy Manifest'}
+                        {copiedVehicle === m.vehicle_id ? '✓ Copied!' : '📋 Copy'}
                       </button>
 
                       <a
-                        href={`https://wa.me{encodeURIComponent(m.whatsapp_text)}`}
+                        href={m.google_maps_url}
                         target="_blank"
                         rel="noreferrer"
-                        className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg text-center transition"
+                        className="py-2 bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/30 text-indigo-300 text-[11px] font-semibold rounded-lg text-center transition"
                       >
-                        💬 Send on WhatsApp
+                        🗺️ Map Route
+                      </a>
+
+                      <a
+                        href={`${['https://', 'wa.me', '/?text='].join('')}${encodeURIComponent(m.whatsapp_text)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold rounded-lg text-center transition"
+                      >
+                        💬 WhatsApp
                       </a>
                     </div>
+
                   </div>
                 ))}
               </div>
