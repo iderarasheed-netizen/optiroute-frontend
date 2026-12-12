@@ -7,22 +7,11 @@ import type { VehicleRoute } from './RouteMap'
 const RouteMap = dynamic(() => import('./RouteMap'), {
   ssr: false,
   loading: () => (
-    <div className="w-full h-[460px] rounded-xl border border-slate-800 bg-slate-900/40 flex items-center justify-center text-xs text-slate-400">
-      Loading geospatial canvas...
+    <div className="w-full h-[440px] rounded-xl border border-slate-800 bg-slate-900/40 flex items-center justify-center text-xs text-slate-400">
+      Loading Lagos geospatial canvas...
     </div>
   ),
 })
-
-type DeliveryNodeInput = {
-  id: string
-  name: string
-  lat: number
-  lng: number
-  demand: number
-  window_start: number
-  window_end: number
-  service_time: number
-}
 
 type EvalSummary = {
   total_distance_km: number
@@ -34,62 +23,86 @@ type EvalSummary = {
   routes: VehicleRoute[]
 }
 
-type OptimizationResponse = {
+type DriverManifest = {
+  vehicle_id: string
+  whatsapp_text: string
+  google_maps_url: string
+}
+
+type DispatchOptimizationResponse = {
   baseline: EvalSummary
   optimized: EvalSummary
   savings: {
     distance_saved_km: number
     percent_improvement: number
   }
-  convergence: { step: number; energy: number }[]
+  parsed_nodes_count: number
+  driver_manifests: DriverManifest[]
 }
 
-export default function OptiRouteDashboard() {
-  const [nodes, setNodes] = useState<DeliveryNodeInput[]>([])
+export default function OptiRouteDispatchPage() {
+  const [depotLandmark, setDepotLandmark] = useState('Ikeja')
+  const [ordersText, setOrdersText] = useState('')
   const [vehicleCapacity, setVehicleCapacity] = useState(100)
   const [numVehicles, setNumVehicles] = useState(3)
   const [iterations, setIterations] = useState(2500)
   const [viewMode, setViewMode] = useState<'optimized' | 'baseline'>('optimized')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [result, setResult] = useState<OptimizationResponse | null>(null)
+  const [copiedVehicle, setCopiedVehicle] = useState<string | null>(null)
+  const [result, setResult] = useState<DispatchOptimizationResponse | null>(null)
 
   const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'
 
   useEffect(() => {
-    async function loadPreset() {
+    async function loadSampleOrders() {
       try {
-        const res = await fetch(`${apiUrl}/preset/lagos`)
-        if (!res.ok) throw new Error('Could not load Lagos preset network.')
+        const res = await fetch(`${apiUrl}/preset/lagos-orders`)
+        if (!res.ok) throw new Error('Could not load Lagos sample dispatch orders.')
         const data = await res.json()
-        setNodes(data.nodes)
+        setDepotLandmark(data.depot_landmark)
+        setOrdersText(data.orders_text)
         setVehicleCapacity(data.vehicle_capacity)
         setNumVehicles(data.num_vehicles)
       } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Failed to reach solver API.')
+        setError(err instanceof Error ? err.message : 'Failed to connect to OptiRoute API.')
       }
     }
-    loadPreset()
+    loadSampleOrders()
   }, [apiUrl])
 
-  async function runOptimization() {
-    if (nodes.length === 0) return
+  function handleCsvUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = (ev) => {
+      const content = ev.target?.result
+      if (typeof content === 'string') {
+        setOrdersText(content)
+      }
+    }
+    reader.readAsText(file)
+  }
+
+  async function runDispatchOptimization() {
+    if (!ordersText.trim()) return
     setLoading(true)
     setError(null)
 
     try {
-      const res = await fetch(`${apiUrl}/optimize`, {
+      const res = await fetch(`${apiUrl}/optimize-dispatch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          nodes,
+          orders_text: ordersText,
+          depot_landmark: depotLandmark,
           vehicle_capacity: vehicleCapacity,
           num_vehicles: numVehicles,
           iterations,
         }),
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.detail || 'Optimization failed.')
+      if (!res.ok) throw new Error(data.detail || 'Dispatch optimization failed.')
       setResult(data)
       setViewMode('optimized')
     } catch (err: unknown) {
@@ -99,6 +112,12 @@ export default function OptiRouteDashboard() {
     }
   }
 
+  function copyManifest(manifest: DriverManifest) {
+    navigator.clipboard.writeText(manifest.whatsapp_text)
+    setCopiedVehicle(manifest.vehicle_id)
+    setTimeout(() => setCopiedVehicle(null), 2000)
+  }
+
   const activeEval = result ? result[viewMode] : null
 
   return (
@@ -106,53 +125,84 @@ export default function OptiRouteDashboard() {
       <header className="max-w-7xl mx-auto px-6 py-5 flex flex-wrap items-center justify-between gap-4 border-b border-slate-900">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">
-            Opti<span className="text-indigo-500">Route</span>
+            Opti<span className="text-indigo-500">Route</span>{' '}
+            <span className="text-xs font-medium px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 align-middle">
+              Lagos Fleet Dispatch
+            </span>
           </h1>
           <p className="text-xs text-slate-400">
-            Capacitated Vehicle Routing with Time Windows (CVRPTW) — Simulated Annealing + 2-Opt Engine
+            Landmark Geocoding + CVRPTW Solver + 1-Click WhatsApp Voice-Navigation Manifests for Riders
           </p>
         </div>
 
         <button
-          onClick={runOptimization}
-          disabled={loading || nodes.length === 0}
+          onClick={runDispatchOptimization}
+          disabled={loading || !ordersText.trim()}
           className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-600/40 text-white text-xs font-semibold rounded-xl shadow-lg shadow-indigo-500/20 transition cursor-pointer"
         >
-          {loading ? 'Solving NP-Hard Routes...' : '⚡ Run CVRPTW Solver'}
+          {loading ? 'Geocoding & Optimizing...' : '⚡ Optimize Lagos Dispatch'}
         </button>
       </header>
 
       <main className="max-w-7xl mx-auto px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Sidebar: Solver Hyperparameters & Node Demands */}
-        <aside className="lg:col-span-4 space-y-5">
+        {/* Left Sidebar: Bulk Order Paste / CSV Upload & Fleet Sliders */}
+        <aside className="lg:col-span-5 space-y-5">
           <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-5 space-y-4">
-            <h2 className="text-sm font-semibold text-slate-200">Fleet & Solver Parameters</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-slate-200">Daily Delivery Orders</h2>
+              <label className="text-[11px] font-medium px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-indigo-300 cursor-pointer transition">
+                📄 Upload CSV
+                <input type="file" accept=".csv,.txt" onChange={handleCsvUpload} className="hidden" />
+              </label>
+            </div>
 
-            <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-3 text-xs">
               <div>
-                <div className="flex justify-between text-slate-400 mb-1">
-                  <span>Fleet Size (Vehicles)</span>
-                  <span className="text-slate-200 font-semibold">{numVehicles} Trucks</span>
-                </div>
+                <label className="block text-[11px] text-slate-400 mb-1">Starting Depot Landmark</label>
                 <input
-                  type="range"
-                  min={2}
-                  max={5}
-                  value={numVehicles}
-                  onChange={(e) => setNumVehicles(Number(e.target.value))}
-                  className="w-full accent-indigo-500 cursor-pointer"
+                  type="text"
+                  value={depotLandmark}
+                  onChange={(e) => setDepotLandmark(e.target.value)}
+                  placeholder="e.g., Ikeja, Apapa, Yaba"
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:border-indigo-500"
                 />
               </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Fleet Size (Bikes/Vans)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={8}
+                  value={numVehicles}
+                  onChange={(e) => setNumVehicles(Number(e.target.value))}
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+            </div>
 
+            <div>
+              <div className="flex justify-between text-[11px] text-slate-400 mb-1">
+                <span>Format: Customer | Phone | Lagos Landmark | Weight (kg) | Window</span>
+              </div>
+              <textarea
+                rows={10}
+                value={ordersText}
+                onChange={(e) => setOrdersText(e.target.value)}
+                placeholder="Chinedu Electronics | 0803-441-2210 | Computer Village Ikeja | 20 | Morning"
+                className="w-full p-3 bg-slate-950 border border-slate-800 rounded-xl text-[11px] font-mono text-slate-200 focus:outline-none focus:border-indigo-500 leading-relaxed"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-4 text-xs pt-1">
               <div>
                 <div className="flex justify-between text-slate-400 mb-1">
-                  <span>Max Payload Capacity (Q)</span>
-                  <span className="text-slate-200 font-semibold">{vehicleCapacity} Units</span>
+                  <span>Max Load / Vehicle</span>
+                  <span className="text-slate-200 font-semibold">{vehicleCapacity} kg</span>
                 </div>
                 <input
                   type="range"
-                  min={70}
-                  max={180}
+                  min={50}
+                  max={300}
                   step={10}
                   value={vehicleCapacity}
                   onChange={(e) => setVehicleCapacity(Number(e.target.value))}
@@ -162,13 +212,13 @@ export default function OptiRouteDashboard() {
 
               <div>
                 <div className="flex justify-between text-slate-400 mb-1">
-                  <span>Annealing Iterations</span>
-                  <span className="text-slate-200 font-semibold">{iterations.toLocaleString()}</span>
+                  <span>Solver Iterations</span>
+                  <span className="text-slate-200 font-semibold">{iterations}</span>
                 </div>
                 <input
                   type="range"
                   min={500}
-                  max={6000}
+                  max={5000}
                   step={500}
                   value={iterations}
                   onChange={(e) => setIterations(Number(e.target.value))}
@@ -177,73 +227,24 @@ export default function OptiRouteDashboard() {
               </div>
             </div>
           </div>
-
-          {/* Lagos Hubs & Payloads List */}
-          <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-200">
-                Lagos Metro Nodes ({nodes.length})
-              </h2>
-              <span className="text-[11px] text-slate-400">
-                Total Demand: {nodes.reduce((acc, n) => acc + n.demand, 0)}u
-              </span>
-            </div>
-
-            <div className="max-h-72 overflow-y-auto space-y-1.5 pr-1">
-              {nodes.map((n) => (
-                <div
-                  key={n.id}
-                  className="flex items-center justify-between text-xs p-2 rounded-lg bg-slate-950 border border-slate-800/80"
-                >
-                  <div>
-                    <span className="font-medium text-slate-200">{n.name}</span>
-                    <span className="block text-[10px] text-slate-500">
-                      Window: {Math.floor(n.window_start / 60) + 8}:00 –{' '}
-                      {Math.floor(n.window_end / 60) + 8}:00
-                    </span>
-                  </div>
-                  <span
-                    className={`px-2 py-0.5 rounded text-[11px] font-medium ${
-                      n.id === 'DEPOT'
-                        ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
-                        : 'bg-slate-800 text-slate-300'
-                    }`}
-                  >
-                    {n.id === 'DEPOT' ? 'DEPOT' : `${n.demand}u`}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
         </aside>
-        {/* Right Panel: Interactive Map, Benchmarks & Route Manifests */}
-        <section className="lg:col-span-8 space-y-6">
+        {/* Right Panel: Interactive Lagos Map, Savings KPIs & Driver WhatsApp Manifests */}
+        <section className="lg:col-span-7 space-y-6">
           {error && (
             <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
               {error}
             </div>
           )}
 
-          {/* KPI Benchmark Strip */}
           {result && activeEval && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            <div className="grid grid-cols-3 gap-4">
               <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-4">
-                <span className="text-[11px] text-slate-400">Total Fleet Distance</span>
+                <span className="text-[11px] text-slate-400">Optimized Distance</span>
                 <p className="text-xl font-bold text-slate-100 mt-1">
                   {activeEval.total_distance_km} km
                 </p>
                 <span className="text-[11px] text-emerald-400">
-                  -{result.savings.distance_saved_km} km ({result.savings.percent_improvement}%)
-                </span>
-              </div>
-
-              <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-4">
-                <span className="text-[11px] text-slate-400">Objective Energy</span>
-                <p className="text-xl font-bold text-indigo-400 mt-1">
-                  {activeEval.objective_energy}
-                </p>
-                <span className="text-[11px] text-slate-500">
-                  Baseline: {result.baseline.objective_energy}
+                  Saved {result.savings.distance_saved_km} km ({result.savings.percent_improvement}%)
                 </span>
               </div>
 
@@ -257,29 +258,25 @@ export default function OptiRouteDashboard() {
                   {activeEval.feasible ? '100% Feasible' : 'Soft Penalty'}
                 </p>
                 <span className="text-[11px] text-slate-500">
-                  TW Late: {activeEval.tw_violation_min}m
+                  {result.parsed_nodes_count - 1} Deliveries Mapped
                 </span>
               </div>
 
               <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-4">
                 <span className="text-[11px] text-slate-400">Active Fleet</span>
-                <p className="text-xl font-bold text-slate-100 mt-1">
+                <p className="text-xl font-bold text-indigo-400 mt-1">
                   {activeEval.routes.length} / {numVehicles}
                 </p>
                 <span className="text-[11px] text-slate-500">
-                  Total Time: {Math.round(activeEval.total_duration_min)}m
+                  Est. Time: {Math.round(activeEval.total_duration_min)} mins
                 </span>
               </div>
             </div>
           )}
 
-          {/* Baseline vs. Optimized Map Toggle */}
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-sm font-semibold text-slate-200">
-                Geospatial Route Topology (Lagos Metro)
-              </h2>
-
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-slate-200">Lagos Fleet Route Topology</h2>
               {result && (
                 <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-1 text-xs">
                   <button
@@ -290,7 +287,7 @@ export default function OptiRouteDashboard() {
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    Simulated Annealing ({result.optimized.total_distance_km} km)
+                    Optimized ({result.optimized.total_distance_km} km)
                   </button>
                   <button
                     onClick={() => setViewMode('baseline')}
@@ -300,7 +297,7 @@ export default function OptiRouteDashboard() {
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    Greedy Baseline ({result.baseline.total_distance_km} km)
+                    Unoptimized ({result.baseline.total_distance_km} km)
                   </button>
                 </div>
               )}
@@ -312,38 +309,48 @@ export default function OptiRouteDashboard() {
             />
           </div>
 
-          {/* Per-Vehicle Turn-by-Turn Manifest */}
-          {activeEval && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {activeEval.routes.map((route) => (
-                <div
-                  key={route.vehicle_id}
-                  className="bg-slate-900/60 border border-slate-800 rounded-xl p-4 space-y-2.5"
-                >
-                  <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                    <span className="font-semibold text-xs text-indigo-400">{route.vehicle_id}</span>
-                    <span className="text-[11px] text-slate-400">
-                      {route.distance_km} km • Load {route.total_load}/{route.capacity}
-                    </span>
-                  </div>
+          {/* 1-Click WhatsApp Driver Manifest Cards */}
+          {result && result.driver_manifests && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-slate-200">
+                  📲 Driver WhatsApp Manifests &amp; Voice-Navigation Links
+                </h3>
+                <span className="text-[11px] text-slate-400">
+                  Zero app required for riders
+                </span>
+              </div>
 
-                  <ol className="space-y-1.5 text-[11px] text-slate-300">
-                    {route.stops.map((s, idx) => (
-                      <li key={idx} className="flex items-center justify-between gap-2">
-                        <span className="truncate">
-                          {idx === 0 || idx === route.stops.length - 1 ? '🏭' : `${idx}.`} {s.name}
-                        </span>
-                        <span className="text-slate-500 shrink-0">
-                          {Math.floor(s.arrival_min / 60) + 8}:
-                          {Math.round(s.arrival_min % 60)
-                            .toString()
-                            .padStart(2, '0')}
-                        </span>
-                      </li>
-                    ))}
-                  </ol>
-                </div>
-              ))}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {result.driver_manifests.map((m) => (
+                  <div
+                    key={m.vehicle_id}
+                    className="bg-slate-900/60 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-3"
+                  >
+                    <pre className="text-[11px] font-mono text-slate-300 whitespace-pre-wrap bg-slate-950 p-3 rounded-lg border border-slate-800/80 max-h-52 overflow-y-auto">
+                      {m.whatsapp_text}
+                    </pre>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => copyManifest(m)}
+                        className="flex-1 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-lg transition cursor-pointer"
+                      >
+                        {copiedVehicle === m.vehicle_id ? '✓ Copied!' : '📋 Copy Manifest'}
+                      </button>
+
+                      <a
+                        href={`https://wa.me{encodeURIComponent(m.whatsapp_text)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg text-center transition"
+                      >
+                        💬 Send on WhatsApp
+                      </a>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </section>
