@@ -270,15 +270,24 @@ export default function OptiRouteDispatchPage() {
 
           {result && activeEval && (
             <div className="grid grid-cols-3 gap-4">
-              <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-4">
-                <span className="text-[11px] text-slate-400">Optimized Distance</span>
+                           <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-4">
+                <span className="text-[11px] text-slate-400">
+                  {viewMode === 'optimized' ? 'Optimized Distance' : 'Unoptimized Baseline'}
+                </span>
                 <p className="text-xl font-bold text-slate-100 mt-1">
                   {activeEval.total_distance_km} km
                 </p>
-                <span className="text-[11px] text-emerald-400">
-                  Saved {result.savings.distance_saved_km} km ({result.savings.percent_improvement}%)
+                <span
+                  className={`text-[11px] ${
+                    viewMode === 'optimized' ? 'text-emerald-400' : 'text-amber-400'
+                  }`}
+                >
+                  {viewMode === 'optimized'
+                    ? `Saved ${result.savings.distance_saved_km} km (${result.savings.percent_improvement}%)`
+                    : `+${result.savings.distance_saved_km} km excess vs. optimized`}
                 </span>
               </div>
+
 
               <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-4">
                 <span className="text-[11px] text-slate-400">Constraint Status</span>
