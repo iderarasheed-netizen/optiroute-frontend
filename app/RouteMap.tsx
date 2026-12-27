@@ -42,9 +42,9 @@ export default function RouteMap({
 
     const map = L.map(mapContainerRef.current).setView([6.5244, 3.3958], 11)
 
-          const tileHost = ['https://tile', 'openstreetmap', 'org'].join('.')
-    L.tileLayer(`${tileHost}/{z}/{x}/{y}.png`, {
-      attribution: '&copy; OpenStreetMap contributors',
+             const tileHost = ['https://{s}', 'basemaps', 'cartocdn', 'com'].join('.')
+    L.tileLayer(`${tileHost}/rastertiles/voyager/{z}/{x}/{y}{r}.png`, {
+      attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
       maxZoom: 19,
     }).addTo(map)
 
