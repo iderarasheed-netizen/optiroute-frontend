@@ -46,11 +46,15 @@ export default function OptiRouteDispatchPage() {
   const [vehicleCapacity, setVehicleCapacity] = useState(100)
   const [numVehicles, setNumVehicles] = useState(3)
   const [iterations, setIterations] = useState(2500)
+  const [startTime, setStartTime] = useState('07:30')
+  const [trafficFactor, setTrafficFactor] = useState(1.35)
+
   const [viewMode, setViewMode] = useState<'optimized' | 'baseline'>('optimized')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [copiedVehicle, setCopiedVehicle] = useState<string | null>(null)
   const [result, setResult] = useState<DispatchOptimizationResponse | null>(null)
+  
 
   const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'
 
@@ -93,12 +97,14 @@ export default function OptiRouteDispatchPage() {
       const res = await fetch(`${apiUrl}/optimize-dispatch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+               body: JSON.stringify({
           orders_text: ordersText,
           depot_landmark: depotLandmark,
           vehicle_capacity: vehicleCapacity,
           num_vehicles: numVehicles,
           iterations,
+          start_time: startTime,
+          traffic_factor: trafficFactor,
         }),
       })
       const data = await res.json()
@@ -179,6 +185,32 @@ export default function OptiRouteDispatchPage() {
                 />
               </div>
             </div>
+
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Dispatch Start Time</label>
+                <input
+                  type="time"
+                  value={startTime}
+                  onChange={(e) => setStartTime(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Lagos Traffic Condition</label>
+                <select
+                  value={trafficFactor}
+                  onChange={(e) => setTrafficFactor(Number(e.target.value))}
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:border-indigo-500"
+                >
+                  <option value={0.9}>Early Morning / Free Flow (0.9x)</option>
+                  <option value={1.0}>Normal Midday Flow (1.0x)</option>
+                  <option value={1.45}>Lagos Rush Hour / Hold-up (1.45x)</option>
+                  <option value={1.85}>Heavy Gridlock / Rain (1.85x)</option>
+                </select>
+              </div>
+            </div>
+
 
             <div>
               <div className="flex justify-between text-[11px] text-slate-400 mb-1">
