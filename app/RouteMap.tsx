@@ -42,9 +42,9 @@ export default function RouteMap({
 
     const map = L.map(mapContainerRef.current).setView([6.5244, 3.3958], 11)
 
-             const tileHost = ['https://{s}', 'basemaps', 'cartocdn', 'com'].join('.')
-    L.tileLayer(`${tileHost}/rastertiles/voyager/{z}/{x}/{y}{r}.png`, {
-      attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+                const tileHost = ['https://server', 'arcgisonline', 'com'].join('.')
+    L.tileLayer(`${tileHost}/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}`, {
+      attribution: '&copy; Esri &amp; OpenStreetMap contributors',
       maxZoom: 19,
     }).addTo(map)
 
