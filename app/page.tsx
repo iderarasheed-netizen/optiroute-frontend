@@ -389,14 +389,15 @@ export default function OptiRouteDispatchPage() {
                         🗺️ Map Route
                       </a>
 
-                      <a
-                        href={`${['https://', 'wa.me', '/?text='].join('')}${encodeURIComponent(m.whatsapp_text)}`}
+                                          <a
+                        href={`${['https://', 'https://whatsapp.com', '/send?text='].join('')}${encodeURIComponent(m.whatsapp_text)}`}
                         target="_blank"
                         rel="noreferrer"
                         className="py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold rounded-lg text-center transition"
                       >
                         💬 WhatsApp
                       </a>
+
                     </div>
 
                   </div>
