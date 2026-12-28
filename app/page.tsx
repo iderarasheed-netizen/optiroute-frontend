@@ -380,8 +380,17 @@ export default function OptiRouteDispatchPage() {
                         {copiedVehicle === m.vehicle_id ? '✓ Copied!' : '📋 Copy'}
                       </button>
 
-                                           <a
-                        href={`https://wa.me/${encodeURIComponent(m.whatsapp_text)}`}
+                      <a
+                        href={m.google_maps_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="py-2 bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/30 text-indigo-300 text-[11px] font-semibold rounded-lg text-center transition"
+                      >
+                        🗺️ Map Route
+                      </a>
+
+                      <a
+                        href={`${['https://', 'wa.me', '/?text='].join('')}${encodeURIComponent(m.whatsapp_text)}`}
                         target="_blank"
                         rel="noreferrer"
                         className="py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold rounded-lg text-center transition"
@@ -389,9 +398,7 @@ export default function OptiRouteDispatchPage() {
                         💬 WhatsApp
                       </a>
 
-
-                
-
+                    
                     </div>
 
                   </div>
