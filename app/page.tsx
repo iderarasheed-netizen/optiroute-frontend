@@ -50,8 +50,6 @@ type RegionalPreset = {
   orders_text: string
 }
 
-const FUEL_COST_PER_KM_NGN = 1050 / 6.5
-
 async function requestDispatchOptimization(
   apiUrl: string,
   preset: RegionalPreset,
@@ -202,14 +200,6 @@ export default function OptiRouteDispatchPage() {
   }
 
   const activeEval = result ? result[viewMode] : null
-  const estimatedFuelCostSaved = result
-    ? Math.max(0, result.savings.distance_saved_km) * FUEL_COST_PER_KM_NGN
-    : 0
-  const formattedFuelCostSaved = new Intl.NumberFormat('en-NG', {
-    style: 'currency',
-    currency: 'NGN',
-    maximumFractionDigits: 0,
-  }).format(estimatedFuelCostSaved)
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -385,9 +375,19 @@ export default function OptiRouteDispatchPage() {
                     ? `Saved ${result.savings.distance_saved_km} km (${result.savings.percent_improvement}%)`
                     : `+${result.savings.distance_saved_km} km excess vs. optimized`}
                 </span>
-                <p className="mt-2 text-[11px] text-emerald-300">
-                  Estimated fuel saved: {formattedFuelCostSaved}
-                </p>
+                {viewMode === 'optimized' ? (
+                  <p className="mt-2 text-[11px] text-emerald-300">
+                    Est. fuel saved: ₦
+                    {Math.round((result.savings.distance_saved_km / 6.5) * 1050).toLocaleString()} (
+                    {(result.savings.distance_saved_km / 6.5).toFixed(2)} L)
+                  </p>
+                ) : (
+                  <p className="mt-2 text-[11px] text-amber-300">
+                    Extra fuel burn: +₦
+                    {Math.round((result.savings.distance_saved_km / 6.5) * 1050).toLocaleString()} (+
+                    {(result.savings.distance_saved_km / 6.5).toFixed(2)} L)
+                  </p>
+                )}
                 <p className="mt-1 text-[10px] text-slate-500">₦1,050/L at 6.5 km/L fleet average</p>
               </div>
 
