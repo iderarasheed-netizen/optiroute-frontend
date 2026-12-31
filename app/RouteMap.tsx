@@ -40,10 +40,9 @@ export default function RouteMap({
  useEffect(() => {
     if (!mapContainerRef.current || mapInstanceRef.current) return
 
-    const map = L.map(mapContainerRef.current).setView([6.5244, 3.3958], 11)
+    const map = L.map(mapContainerRef.current).setView([9.08, 8.67], 6)
 
-                const tileHost = ['https://server', 'arcgisonline', 'com'].join('.')
-    L.tileLayer(`${tileHost}/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}`, {
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
       attribution: '&copy; Esri &amp; OpenStreetMap contributors',
       maxZoom: 19,
     }).addTo(map)

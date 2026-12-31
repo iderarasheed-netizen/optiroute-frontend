@@ -1,14 +1,14 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ChangeEvent } from 'react'
 import dynamic from 'next/dynamic'
 import type { VehicleRoute } from './RouteMap'
 
 const RouteMap = dynamic(() => import('./RouteMap'), {
   ssr: false,
   loading: () => (
-    <div className="w-full h-[440px] rounded-xl border border-slate-800 bg-slate-900/40 flex items-center justify-center text-xs text-slate-400">
-      Loading Lagos geospatial canvas...
+    <div className="flex h-[440px] w-full items-center justify-center rounded-xl border border-slate-800 bg-slate-900/40 text-xs text-slate-400">
+      Loading nationwide geospatial canvas...
     </div>
   ),
 })
@@ -37,8 +37,26 @@ type DispatchOptimizationResponse = {
     percent_improvement: number
   }
   parsed_nodes_count: number
+  fleet_size: number
   driver_manifests: DriverManifest[]
 }
+
+type RegionalPreset = {
+  id: 'lagos' | 'abuja' | 'interstate'
+  name: string
+  depot_landmark: string
+  vehicle_capacity: number
+  num_vehicles: number
+  orders_text: string
+}
+
+const PRESET_BUTTONS: { id: RegionalPreset['id']; label: string }[] = [
+  { id: 'lagos', label: 'Lagos Metro' },
+  { id: 'abuja', label: 'Abuja Metro' },
+  { id: 'interstate', label: 'Interstate Linehaul' },
+]
+
+const FUEL_COST_PER_KM_NGN = 1050 / 6.5
 
 export default function OptiRouteDispatchPage() {
   const [depotLandmark, setDepotLandmark] = useState('Ikeja')
@@ -48,42 +66,71 @@ export default function OptiRouteDispatchPage() {
   const [iterations, setIterations] = useState(2500)
   const [startTime, setStartTime] = useState('07:30')
   const [trafficFactor, setTrafficFactor] = useState(1.35)
+  const [regionalPresets, setRegionalPresets] = useState<RegionalPreset[]>([])
 
   const [viewMode, setViewMode] = useState<'optimized' | 'baseline'>('optimized')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [copiedVehicle, setCopiedVehicle] = useState<string | null>(null)
   const [result, setResult] = useState<DispatchOptimizationResponse | null>(null)
-  
 
   const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'
 
   useEffect(() => {
-    async function loadSampleOrders() {
+    let cancelled = false
+    async function loadInitialOrders() {
       try {
         const res = await fetch(`${apiUrl}/preset/lagos-orders`)
-        if (!res.ok) throw new Error('Could not load Lagos sample dispatch orders.')
+        if (!res.ok) throw new Error('Could not load sample dispatch orders.')
         const data = await res.json()
+        if (cancelled) return
         setDepotLandmark(data.depot_landmark)
         setOrdersText(data.orders_text)
         setVehicleCapacity(data.vehicle_capacity)
         setNumVehicles(data.num_vehicles)
       } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Failed to connect to OptiRoute API.')
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Failed to connect to OptiRoute API.')
+        }
       }
     }
-    loadSampleOrders()
+
+    async function loadRegionalPresets() {
+      try {
+        const res = await fetch(`${apiUrl}/preset/regions`)
+        if (!res.ok) throw new Error('Could not load regional dispatch presets.')
+        const data: RegionalPreset[] = await res.json()
+        if (!cancelled) setRegionalPresets(data)
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Failed to load regional presets.')
+        }
+      }
+    }
+
+    loadInitialOrders()
+    loadRegionalPresets()
+    return () => {
+      cancelled = true
+    }
   }, [apiUrl])
 
-  function handleCsvUpload(e: React.ChangeEvent<HTMLInputElement>) {
+  function applyPreset(preset: RegionalPreset) {
+    setDepotLandmark(preset.depot_landmark)
+    setOrdersText(preset.orders_text)
+    setVehicleCapacity(preset.vehicle_capacity)
+    setNumVehicles(preset.num_vehicles)
+    setResult(null)
+    setError(null)
+  }
+
+  function handleCsvUpload(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     if (!file) return
     const reader = new FileReader()
-    reader.onload = (ev) => {
-      const content = ev.target?.result
-      if (typeof content === 'string') {
-        setOrdersText(content)
-      }
+    reader.onload = (event) => {
+      const content = event.target?.result
+      if (typeof content === 'string') setOrdersText(content)
     }
     reader.readAsText(file)
   }
@@ -97,7 +144,7 @@ export default function OptiRouteDispatchPage() {
       const res = await fetch(`${apiUrl}/optimize-dispatch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-               body: JSON.stringify({
+        body: JSON.stringify({
           orders_text: ordersText,
           depot_landmark: depotLandmark,
           vehicle_capacity: vehicleCapacity,
@@ -125,38 +172,69 @@ export default function OptiRouteDispatchPage() {
   }
 
   const activeEval = result ? result[viewMode] : null
+  const estimatedFuelCostSaved = result
+    ? Math.max(0, result.savings.distance_saved_km) * FUEL_COST_PER_KM_NGN
+    : 0
+  const formattedFuelCostSaved = new Intl.NumberFormat('en-NG', {
+    style: 'currency',
+    currency: 'NGN',
+    maximumFractionDigits: 0,
+  }).format(estimatedFuelCostSaved)
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="max-w-7xl mx-auto px-6 py-5 flex flex-wrap items-center justify-between gap-4 border-b border-slate-900">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">
-            Opti<span className="text-indigo-500">Route</span>{' '}
-            <span className="text-xs font-medium px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 align-middle">
-              Lagos Fleet Dispatch
-            </span>
-          </h1>
-          <p className="text-xs text-slate-400">
-            Landmark Geocoding + CVRPTW Solver + 1-Click WhatsApp Voice-Navigation Manifests for Riders
-          </p>
-        </div>
+      <header className="sticky top-0 z-20 border-b border-slate-800 bg-slate-950/95 px-6 py-4 shadow-xl shadow-black/20 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-500 text-sm font-black text-white shadow-lg shadow-indigo-500/20">
+              OR
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-xl font-bold tracking-tight">
+                Nigeria Fleet <span className="text-indigo-400">Control Tower</span>
+              </h1>
+              <p className="mt-1 text-[11px] text-slate-400">
+                36-State + FCT Geocoding • Multi-Vehicle CVRPTW Solver • WhatsApp Voice-Nav Manifests
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={runDispatchOptimization}
+            disabled={loading || !ordersText.trim()}
+            className="rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:bg-indigo-600/40"
+          >
+            {loading ? 'Geocoding & Optimizing...' : '⚡ Optimize Fleet Dispatch'}
+          </button>
 
-        <button
-          onClick={runDispatchOptimization}
-          disabled={loading || !ordersText.trim()}
-          className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-600/40 text-white text-xs font-semibold rounded-xl shadow-lg shadow-indigo-500/20 transition cursor-pointer"
-        >
-          {loading ? 'Geocoding & Optimizing...' : '⚡ Optimize Lagos Dispatch'}
-        </button>
+          <nav aria-label="Regional dispatch presets" className="flex w-full flex-wrap gap-2">
+            {PRESET_BUTTONS.map(({ id, label }) => {
+              const preset = regionalPresets.find((item) => item.id === id)
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  disabled={!preset || loading}
+                  onClick={() => preset && applyPreset(preset)}
+                  className={`rounded-lg border px-3 py-1.5 text-[11px] font-medium transition disabled:cursor-wait disabled:opacity-50 ${
+                    depotLandmark === preset?.depot_landmark && ordersText === preset?.orders_text
+                      ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
+                      : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700 hover:bg-slate-800'
+                  }`}
+                >
+                  {label}
+                </button>
+              )
+            })}
+          </nav>
+        </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Sidebar: Bulk Order Paste / CSV Upload & Fleet Sliders */}
-        <aside className="lg:col-span-5 space-y-5">
-          <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-5 space-y-4">
+      <main className="mx-auto grid max-w-7xl grid-cols-1 gap-6 px-6 py-6 lg:grid-cols-12">
+        <aside className="space-y-5 lg:col-span-5">
+          <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/60 p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-slate-200">Daily Delivery Orders</h2>
-              <label className="text-[11px] font-medium px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-indigo-300 cursor-pointer transition">
+              <label className="cursor-pointer rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-indigo-300 transition hover:bg-slate-700">
                 📄 Upload CSV
                 <input type="file" accept=".csv,.txt" onChange={handleCsvUpload} className="hidden" />
               </label>
@@ -164,88 +242,86 @@ export default function OptiRouteDispatchPage() {
 
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Starting Depot Landmark</label>
+                <label className="mb-1 block text-[11px] text-slate-400">Starting Depot Landmark</label>
                 <input
                   type="text"
                   value={depotLandmark}
                   onChange={(e) => setDepotLandmark(e.target.value)}
-                  placeholder="e.g., Ikeja, Apapa, Yaba"
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:border-indigo-500"
+                  placeholder="e.g., Ikeja, Garki, Kano"
+                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-slate-100 focus:border-indigo-500 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Fleet Size (Bikes/Vans)</label>
+                <label className="mb-1 block text-[11px] text-slate-400">Fleet Size (Vehicles)</label>
                 <input
                   type="number"
                   min={1}
-                  max={8}
+                  max={10}
                   value={numVehicles}
                   onChange={(e) => setNumVehicles(Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:border-indigo-500"
+                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-slate-100 focus:border-indigo-500 focus:outline-none"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Dispatch Start Time</label>
+                <label className="mb-1 block text-[11px] text-slate-400">Dispatch Start Time</label>
                 <input
                   type="time"
                   value={startTime}
                   onChange={(e) => setStartTime(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:border-indigo-500"
+                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-slate-100 focus:border-indigo-500 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Lagos Traffic Condition</label>
+                <label className="mb-1 block text-[11px] text-slate-400">Regional Traffic Condition</label>
                 <select
                   value={trafficFactor}
                   onChange={(e) => setTrafficFactor(Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:border-indigo-500"
+                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-slate-100 focus:border-indigo-500 focus:outline-none"
                 >
                   <option value={0.9}>Early Morning / Free Flow (0.9x)</option>
                   <option value={1.0}>Normal Midday Flow (1.0x)</option>
-                  <option value={1.45}>Lagos Rush Hour / Hold-up (1.45x)</option>
+                  <option value={1.45}>Rush Hour / Hold-up (1.45x)</option>
                   <option value={1.85}>Heavy Gridlock / Rain (1.85x)</option>
                 </select>
               </div>
             </div>
 
-
             <div>
-              <div className="flex justify-between text-[11px] text-slate-400 mb-1">
-                <span>Format: Customer | Phone | Lagos Landmark | Weight (kg) | Window</span>
+              <div className="mb-1 flex justify-between text-[11px] text-slate-400">
+                <span>Format: Customer | Phone | Nigerian Landmark | Weight (kg) | Window</span>
               </div>
               <textarea
                 rows={10}
                 value={ordersText}
                 onChange={(e) => setOrdersText(e.target.value)}
-                placeholder="Chinedu Electronics | 0803-441-2210 | Computer Village Ikeja | 20 | Morning"
-                className="w-full p-3 bg-slate-950 border border-slate-800 rounded-xl text-[11px] font-mono text-slate-200 focus:outline-none focus:border-indigo-500 leading-relaxed"
+                placeholder="Customer | 0803-441-2210 | Computer Village Ikeja | 20 | Morning"
+                className="w-full rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] leading-relaxed text-slate-200 focus:border-indigo-500 focus:outline-none"
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-4 text-xs pt-1">
+            <div className="grid grid-cols-2 gap-4 pt-1 text-xs">
               <div>
-                <div className="flex justify-between text-slate-400 mb-1">
+                <div className="mb-1 flex justify-between text-slate-400">
                   <span>Max Load / Vehicle</span>
-                  <span className="text-slate-200 font-semibold">{vehicleCapacity} kg</span>
+                  <span className="font-semibold text-slate-200">{vehicleCapacity} kg</span>
                 </div>
                 <input
                   type="range"
                   min={50}
-                  max={300}
+                  max={1000}
                   step={10}
                   value={vehicleCapacity}
                   onChange={(e) => setVehicleCapacity(Number(e.target.value))}
-                  className="w-full accent-indigo-500 cursor-pointer"
+                  className="w-full cursor-pointer accent-indigo-500"
                 />
               </div>
-
               <div>
-                <div className="flex justify-between text-slate-400 mb-1">
+                <div className="mb-1 flex justify-between text-slate-400">
                   <span>Solver Iterations</span>
-                  <span className="text-slate-200 font-semibold">{iterations}</span>
+                  <span className="font-semibold text-slate-200">{iterations}</span>
                 </div>
                 <input
                   type="range"
@@ -254,48 +330,41 @@ export default function OptiRouteDispatchPage() {
                   step={500}
                   value={iterations}
                   onChange={(e) => setIterations(Number(e.target.value))}
-                  className="w-full accent-indigo-500 cursor-pointer"
+                  className="w-full cursor-pointer accent-indigo-500"
                 />
               </div>
             </div>
           </div>
         </aside>
-        {/* Right Panel: Interactive Lagos Map, Savings KPIs & Driver WhatsApp Manifests */}
-        <section className="lg:col-span-7 space-y-6">
+
+        <section className="space-y-6 lg:col-span-7">
           {error && (
-            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
               {error}
             </div>
           )}
 
           {result && activeEval && (
-            <div className="grid grid-cols-3 gap-4">
-                           <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
                 <span className="text-[11px] text-slate-400">
                   {viewMode === 'optimized' ? 'Optimized Distance' : 'Unoptimized Baseline'}
                 </span>
-                <p className="text-xl font-bold text-slate-100 mt-1">
-                  {activeEval.total_distance_km} km
-                </p>
-                <span
-                  className={`text-[11px] ${
-                    viewMode === 'optimized' ? 'text-emerald-400' : 'text-amber-400'
-                  }`}
-                >
+                <p className="mt-1 text-xl font-bold text-slate-100">{activeEval.total_distance_km} km</p>
+                <span className={`text-[11px] ${viewMode === 'optimized' ? 'text-emerald-400' : 'text-amber-400'}`}>
                   {viewMode === 'optimized'
                     ? `Saved ${result.savings.distance_saved_km} km (${result.savings.percent_improvement}%)`
                     : `+${result.savings.distance_saved_km} km excess vs. optimized`}
                 </span>
+                <p className="mt-2 text-[11px] text-emerald-300">
+                  Estimated fuel saved: {formattedFuelCostSaved}
+                </p>
+                <p className="mt-1 text-[10px] text-slate-500">₦1,050/L at 6.5 km/L fleet average</p>
               </div>
 
-
-              <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-4">
+              <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
                 <span className="text-[11px] text-slate-400">Constraint Status</span>
-                <p
-                  className={`text-xl font-bold mt-1 ${
-                    activeEval.feasible ? 'text-emerald-400' : 'text-amber-400'
-                  }`}
-                >
+                <p className={`mt-1 text-xl font-bold ${activeEval.feasible ? 'text-emerald-400' : 'text-amber-400'}`}>
                   {activeEval.feasible ? '100% Feasible' : 'Soft Penalty'}
                 </p>
                 <span className="text-[11px] text-slate-500">
@@ -303,10 +372,10 @@ export default function OptiRouteDispatchPage() {
                 </span>
               </div>
 
-              <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-4">
+              <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
                 <span className="text-[11px] text-slate-400">Active Fleet</span>
-                <p className="text-xl font-bold text-indigo-400 mt-1">
-                  {activeEval.routes.length} / {numVehicles}
+                <p className="mt-1 text-xl font-bold text-indigo-400">
+                  {activeEval.routes.length} / {result.fleet_size}
                 </p>
                 <span className="text-[11px] text-slate-500">
                   Est. Time: {Math.round(activeEval.total_duration_min)} mins
@@ -317,25 +386,21 @@ export default function OptiRouteDispatchPage() {
 
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-slate-200">Lagos Fleet Route Topology</h2>
+              <h2 className="text-sm font-semibold text-slate-200">Nationwide Fleet Route Topology</h2>
               {result && (
-                <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-1 text-xs">
+                <div className="flex items-center rounded-lg border border-slate-800 bg-slate-900 p-1 text-xs">
                   <button
                     onClick={() => setViewMode('optimized')}
-                    className={`px-3 py-1 rounded-md font-medium transition cursor-pointer ${
-                      viewMode === 'optimized'
-                        ? 'bg-indigo-600 text-white'
-                        : 'text-slate-400 hover:text-slate-200'
+                    className={`cursor-pointer rounded-md px-3 py-1 font-medium transition ${
+                      viewMode === 'optimized' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
                     Optimized ({result.optimized.total_distance_km} km)
                   </button>
                   <button
                     onClick={() => setViewMode('baseline')}
-                    className={`px-3 py-1 rounded-md font-medium transition cursor-pointer ${
-                      viewMode === 'baseline'
-                        ? 'bg-slate-700 text-white'
-                        : 'text-slate-400 hover:text-slate-200'
+                    className={`cursor-pointer rounded-md px-3 py-1 font-medium transition ${
+                      viewMode === 'baseline' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
                     Unoptimized ({result.baseline.total_distance_km} km)
@@ -343,66 +408,67 @@ export default function OptiRouteDispatchPage() {
                 </div>
               )}
             </div>
-
-            <RouteMap
-              routes={activeEval ? activeEval.routes : []}
-              isBaseline={viewMode === 'baseline'}
-            />
+            <RouteMap routes={activeEval ? activeEval.routes : []} isBaseline={viewMode === 'baseline'} />
           </div>
 
-          {/* 1-Click WhatsApp Driver Manifest Cards */}
-          {result && result.driver_manifests && (
+          {result && result.driver_manifests.length > 0 && (
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-slate-200">
                   📲 Driver WhatsApp Manifests &amp; Voice-Navigation Links
                 </h3>
-                <span className="text-[11px] text-slate-400">
-                  Zero app required for riders
-                </span>
+                <span className="text-[11px] text-slate-400">Zero app required for drivers</span>
               </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {result.driver_manifests.map((m) => (
-                  <div
-                    key={m.vehicle_id}
-                    className="bg-slate-900/60 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-3"
-                  >
-                    <pre className="text-[11px] font-mono text-slate-300 whitespace-pre-wrap bg-slate-950 p-3 rounded-lg border border-slate-800/80 max-h-52 overflow-y-auto">
-                      {m.whatsapp_text}
-                    </pre>
-
-                                        <div className="grid grid-cols-3 gap-2">
-                      <button
-                        onClick={() => copyManifest(m)}
-                        className="py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold rounded-lg transition cursor-pointer"
-                      >
-                        {copiedVehicle === m.vehicle_id ? '✓ Copied!' : '📋 Copy'}
-                      </button>
-
-                      <a
-                        href={m.google_maps_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="py-2 bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/30 text-indigo-300 text-[11px] font-semibold rounded-lg text-center transition"
-                      >
-                        🗺️ Map Route
-                      </a>
-
-                      <a
-                        href={`${['https://', 'wa.me', '/?text='].join('')}${encodeURIComponent(m.whatsapp_text)}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold rounded-lg text-center transition"
-                      >
-                        💬 WhatsApp
-                      </a>
-
-                    
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {result.driver_manifests.map((manifest) => {
+                  const route = result.optimized.routes.find(
+                    (optimizedRoute) => optimizedRoute.vehicle_id === manifest.vehicle_id,
+                  )
+                  return (
+                    <div
+                      key={manifest.vehicle_id}
+                      className="flex flex-col justify-between space-y-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4"
+                    >
+                      {route && (
+                        <div className="flex flex-wrap gap-2">
+                          <span className="rounded-full border border-indigo-500/20 bg-indigo-500/10 px-2.5 py-1 text-[10px] font-medium text-indigo-200">
+                            Total Load / Capacity: {route.total_load} / {route.capacity} kg
+                          </span>
+                          <span className="rounded-full border border-slate-700 bg-slate-800 px-2.5 py-1 text-[10px] font-medium text-slate-300">
+                            Distance: {route.distance_km} km
+                          </span>
+                        </div>
+                      )}
+                      <pre className="max-h-52 overflow-y-auto whitespace-pre-wrap rounded-lg border border-slate-800/80 bg-slate-950 p-3 font-mono text-[11px] text-slate-300">
+                        {manifest.whatsapp_text}
+                      </pre>
+                      <div className="grid grid-cols-3 gap-2">
+                        <button
+                          onClick={() => copyManifest(manifest)}
+                          className="cursor-pointer rounded-lg bg-slate-800 py-2 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-700"
+                        >
+                          {copiedVehicle === manifest.vehicle_id ? '✓ Copied!' : '📋 Copy'}
+                        </button>
+                        <a
+                          href={manifest.google_maps_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="rounded-lg border border-indigo-500/30 bg-indigo-600/20 py-2 text-center text-[11px] font-semibold text-indigo-300 transition hover:bg-indigo-600/30"
+                        >
+                          🗺️ Map Route
+                        </a>
+                        <a
+                          href={`https://wa.me/?text=${encodeURIComponent(manifest.whatsapp_text)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="rounded-lg bg-emerald-600 py-2 text-center text-[11px] font-semibold text-white transition hover:bg-emerald-500"
+                        >
+                          💬 WhatsApp
+                        </a>
+                      </div>
                     </div>
-
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             </div>
           )}
