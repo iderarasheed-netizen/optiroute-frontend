@@ -42,21 +42,40 @@ type DispatchOptimizationResponse = {
 }
 
 type RegionalPreset = {
-  id: 'lagos' | 'abuja' | 'interstate'
-  name: string
+  id: 'south_west' | 'north_central' | 'south_south' | 'south_east' | 'north_west' | 'north_east'
+  label: string
   depot_landmark: string
   vehicle_capacity: number
   num_vehicles: number
   orders_text: string
 }
 
-const PRESET_BUTTONS: { id: RegionalPreset['id']; label: string }[] = [
-  { id: 'lagos', label: 'Lagos Metro' },
-  { id: 'abuja', label: 'Abuja Metro' },
-  { id: 'interstate', label: 'Interstate Linehaul' },
-]
-
 const FUEL_COST_PER_KM_NGN = 1050 / 6.5
+
+async function requestDispatchOptimization(
+  apiUrl: string,
+  preset: RegionalPreset,
+  iterations: number,
+  startTime: string,
+  trafficFactor: number,
+): Promise<DispatchOptimizationResponse> {
+  const res = await fetch(`${apiUrl}/optimize-dispatch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      orders_text: preset.orders_text,
+      depot_landmark: preset.depot_landmark,
+      vehicle_capacity: preset.vehicle_capacity,
+      num_vehicles: preset.num_vehicles,
+      iterations,
+      start_time: startTime,
+      traffic_factor: trafficFactor,
+    }),
+  })
+  const data = await res.json()
+  if (!res.ok) throw new Error(data.detail || 'Dispatch optimization failed.')
+  return data
+}
 
 export default function OptiRouteDispatchPage() {
   const [depotLandmark, setDepotLandmark] = useState('Ikeja')
@@ -67,6 +86,7 @@ export default function OptiRouteDispatchPage() {
   const [startTime, setStartTime] = useState('07:30')
   const [trafficFactor, setTrafficFactor] = useState(1.35)
   const [regionalPresets, setRegionalPresets] = useState<RegionalPreset[]>([])
+  const [selectedRegion, setSelectedRegion] = useState<RegionalPreset['id']>('south_west')
 
   const [viewMode, setViewMode] = useState<'optimized' | 'baseline'>('optimized')
   const [loading, setLoading] = useState(false)
@@ -78,44 +98,47 @@ export default function OptiRouteDispatchPage() {
 
   useEffect(() => {
     let cancelled = false
-    async function loadInitialOrders() {
-      try {
-        const res = await fetch(`${apiUrl}/preset/lagos-orders`)
-        if (!res.ok) throw new Error('Could not load sample dispatch orders.')
-        const data = await res.json()
-        if (cancelled) return
-        setDepotLandmark(data.depot_landmark)
-        setOrdersText(data.orders_text)
-        setVehicleCapacity(data.vehicle_capacity)
-        setNumVehicles(data.num_vehicles)
-      } catch (err: unknown) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Failed to connect to OptiRoute API.')
-        }
-      }
-    }
-
-    async function loadRegionalPresets() {
+    async function loadDefaultRegion() {
       try {
         const res = await fetch(`${apiUrl}/preset/regions`)
         if (!res.ok) throw new Error('Could not load regional dispatch presets.')
         const data: RegionalPreset[] = await res.json()
-        if (!cancelled) setRegionalPresets(data)
+        const defaultPreset = data.find((preset) => preset.id === 'south_west')
+        if (!defaultPreset) throw new Error('The South-West dispatch preset is unavailable.')
+        if (cancelled) return
+        setRegionalPresets(data)
+        setSelectedRegion(defaultPreset.id)
+        setDepotLandmark(defaultPreset.depot_landmark)
+        setOrdersText(defaultPreset.orders_text)
+        setVehicleCapacity(defaultPreset.vehicle_capacity)
+        setNumVehicles(defaultPreset.num_vehicles)
+        setLoading(true)
+        const optimized = await requestDispatchOptimization(
+          apiUrl,
+          defaultPreset,
+          2500,
+          '07:30',
+          1.35,
+        )
+        if (cancelled) return
+        setResult(optimized)
+        setViewMode('optimized')
       } catch (err: unknown) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Failed to load regional presets.')
+          setError(err instanceof Error ? err.message : 'Failed to load the default dispatch region.')
         }
+      } finally {
+        if (!cancelled) setLoading(false)
       }
     }
-
-    loadInitialOrders()
-    loadRegionalPresets()
+    loadDefaultRegion()
     return () => {
       cancelled = true
     }
   }, [apiUrl])
 
   function applyPreset(preset: RegionalPreset) {
+    setSelectedRegion(preset.id)
     setDepotLandmark(preset.depot_landmark)
     setOrdersText(preset.orders_text)
     setVehicleCapacity(preset.vehicle_capacity)
@@ -135,27 +158,27 @@ export default function OptiRouteDispatchPage() {
     reader.readAsText(file)
   }
 
-  async function runDispatchOptimization() {
-    if (!ordersText.trim()) return
+  async function runDispatchOptimization(preset?: RegionalPreset) {
+    const dispatchPreset = preset ?? {
+      id: selectedRegion,
+      label: 'Current Dispatch',
+      depot_landmark: depotLandmark,
+      vehicle_capacity: vehicleCapacity,
+      num_vehicles: numVehicles,
+      orders_text: ordersText,
+    }
+    if (!dispatchPreset.orders_text.trim()) return
     setLoading(true)
     setError(null)
 
     try {
-      const res = await fetch(`${apiUrl}/optimize-dispatch`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          orders_text: ordersText,
-          depot_landmark: depotLandmark,
-          vehicle_capacity: vehicleCapacity,
-          num_vehicles: numVehicles,
-          iterations,
-          start_time: startTime,
-          traffic_factor: trafficFactor,
-        }),
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.detail || 'Dispatch optimization failed.')
+      const data = await requestDispatchOptimization(
+        apiUrl,
+        dispatchPreset,
+        iterations,
+        startTime,
+        trafficFactor,
+      )
       setResult(data)
       setViewMode('optimized')
     } catch (err: unknown) {
@@ -163,6 +186,13 @@ export default function OptiRouteDispatchPage() {
     } finally {
       setLoading(false)
     }
+  }
+
+  function handleRegionChange(e: ChangeEvent<HTMLSelectElement>) {
+    const preset = regionalPresets.find((item) => item.id === e.target.value)
+    if (!preset) return
+    applyPreset(preset)
+    void runDispatchOptimization(preset)
   }
 
   function copyManifest(manifest: DriverManifest) {
@@ -194,37 +224,36 @@ export default function OptiRouteDispatchPage() {
                 Nigeria Fleet <span className="text-indigo-400">Control Tower</span>
               </h1>
               <p className="mt-1 text-[11px] text-slate-400">
-                36-State + FCT Geocoding • Multi-Vehicle CVRPTW Solver • WhatsApp Voice-Nav Manifests
+                140+ Nigerian Cities &amp; Hubs • Multi-Vehicle CVRPTW Solver • WhatsApp Voice-Nav Manifests
               </p>
             </div>
           </div>
           <button
-            onClick={runDispatchOptimization}
+            onClick={() => runDispatchOptimization()}
             disabled={loading || !ordersText.trim()}
             className="rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:bg-indigo-600/40"
           >
             {loading ? 'Geocoding & Optimizing...' : '⚡ Optimize Fleet Dispatch'}
           </button>
 
-          <nav aria-label="Regional dispatch presets" className="flex w-full flex-wrap gap-2">
-            {PRESET_BUTTONS.map(({ id, label }) => {
-              const preset = regionalPresets.find((item) => item.id === id)
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  disabled={!preset || loading}
-                  onClick={() => preset && applyPreset(preset)}
-                  className={`rounded-lg border px-3 py-1.5 text-[11px] font-medium transition disabled:cursor-wait disabled:opacity-50 ${
-                    depotLandmark === preset?.depot_landmark && ordersText === preset?.orders_text
-                      ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-200'
-                      : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700 hover:bg-slate-800'
-                  }`}
-                >
-                  {label}
-                </button>
-              )
-            })}
+          <nav aria-label="6-zone regional corridor selector" className="flex w-full items-center gap-3">
+            <label htmlFor="regional-corridor" className="shrink-0 text-[11px] font-medium text-slate-400">
+              6-Zone Corridor
+            </label>
+            <select
+              id="regional-corridor"
+              value={selectedRegion}
+              onChange={handleRegionChange}
+              disabled={loading || regionalPresets.length === 0}
+              className="min-w-0 max-w-full cursor-pointer rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-[11px] font-medium text-slate-200 focus:border-indigo-500 focus:outline-none disabled:cursor-wait disabled:opacity-60"
+            >
+              {regionalPresets.length === 0 && <option value="south_west">Loading regional zones...</option>}
+              {regionalPresets.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {preset.label}
+                </option>
+              ))}
+            </select>
           </nav>
         </div>
       </header>
