@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ChangeEvent } from 'react'
 import dynamic from 'next/dynamic'
-import type { VehicleRoute } from './RouteMap'
+import type { LiveVehicle, TrackingSource, VehicleRoute } from './RouteMap'
 
 const RouteMap = dynamic(() => import('./RouteMap'), {
   ssr: false,
@@ -27,6 +27,7 @@ type DriverManifest = {
   vehicle_id: string
   whatsapp_text: string
   google_maps_url: string
+  stops_otp: { stop_index: number; customer: string; otp: string }[]
 }
 
 type DispatchOptimizationResponse = {
@@ -48,6 +49,20 @@ type RegionalPreset = {
   vehicle_capacity: number
   num_vehicles: number
   orders_text: string
+}
+
+const TRACKING_SOURCE_LABELS: Record<TrackingSource, string> = {
+  hardware_gps: '🛰️ Hardwired GPS',
+  otp_verified: '🔐 Customer OTP',
+  call_checkin: '📞 Call Check-In',
+  dead_reckoning: '🧭 Dead-Reckoning Estimate',
+}
+
+const TRACKING_SOURCE_STYLES: Record<TrackingSource, string> = {
+  hardware_gps: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
+  otp_verified: 'border-violet-500/30 bg-violet-500/10 text-violet-300',
+  call_checkin: 'border-amber-500/30 bg-amber-500/10 text-amber-300',
+  dead_reckoning: 'border-orange-500/30 bg-orange-500/10 text-orange-300',
 }
 
 async function requestDispatchOptimization(
@@ -75,6 +90,13 @@ async function requestDispatchOptimization(
   return data
 }
 
+async function requestLiveTelemetry(apiUrl: string): Promise<LiveVehicle[]> {
+  const res = await fetch(`${apiUrl}/telemetry/live`)
+  const data: { vehicles: LiveVehicle[] } = await res.json()
+  if (!res.ok) throw new Error('Could not refresh live fleet telemetry.')
+  return data.vehicles
+}
+
 export default function OptiRouteDispatchPage() {
   const [depotLandmark, setDepotLandmark] = useState('Ikeja')
   const [ordersText, setOrdersText] = useState('')
@@ -91,6 +113,9 @@ export default function OptiRouteDispatchPage() {
   const [error, setError] = useState<string | null>(null)
   const [copiedVehicle, setCopiedVehicle] = useState<string | null>(null)
   const [result, setResult] = useState<DispatchOptimizationResponse | null>(null)
+  const [liveVehicles, setLiveVehicles] = useState<LiveVehicle[]>([])
+  const [telemetryError, setTelemetryError] = useState<string | null>(null)
+  const [telemetryActionLoading, setTelemetryActionLoading] = useState(false)
 
   const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'
 
@@ -134,6 +159,30 @@ export default function OptiRouteDispatchPage() {
       cancelled = true
     }
   }, [apiUrl])
+
+  useEffect(() => {
+    let cancelled = false
+    async function refreshLiveVehicles() {
+      try {
+        const vehicles = await requestLiveTelemetry(apiUrl)
+        if (!cancelled) {
+          setLiveVehicles(vehicles)
+          setTelemetryError(null)
+        }
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setTelemetryError(err instanceof Error ? err.message : 'Live fleet telemetry is unavailable.')
+        }
+      }
+    }
+
+    void refreshLiveVehicles()
+    const intervalId = window.setInterval(refreshLiveVehicles, 15000)
+    return () => {
+      cancelled = true
+      window.clearInterval(intervalId)
+    }
+  }, [apiUrl, result])
 
   function applyPreset(preset: RegionalPreset) {
     setSelectedRegion(preset.id)
@@ -191,6 +240,62 @@ export default function OptiRouteDispatchPage() {
     if (!preset) return
     applyPreset(preset)
     void runDispatchOptimization(preset)
+  }
+
+  async function simulateTelemetry(mode: TrackingSource) {
+    setTelemetryActionLoading(true)
+    setTelemetryError(null)
+    try {
+      const res = await fetch(`${apiUrl}/telemetry/simulate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode }),
+      })
+      const data: { vehicles: LiveVehicle[]; detail?: string } = await res.json()
+      if (!res.ok) throw new Error(data.detail || 'Telemetry simulation failed.')
+      setLiveVehicles(data.vehicles)
+    } catch (err: unknown) {
+      setTelemetryError(err instanceof Error ? err.message : 'Telemetry simulation failed.')
+    } finally {
+      setTelemetryActionLoading(false)
+    }
+  }
+
+  async function logStopCheckIn(vehicle: LiveVehicle) {
+    if (vehicle.next_stop_index === null || !vehicle.next_stop) {
+      setTelemetryError(`No unconfirmed stop is available for ${vehicle.vehicle_id}.`)
+      return
+    }
+    const enteredOtp = window.prompt(
+      `Enter the 4-digit customer OTP for ${vehicle.next_stop.customer}. Leave blank for dispatcher call check-in.`,
+    )
+    if (enteredOtp === null) return
+
+    const otpCode = enteredOtp.trim()
+    const source = otpCode ? 'otp_verified' : 'call_checkin'
+    setTelemetryActionLoading(true)
+    setTelemetryError(null)
+    try {
+      const res = await fetch(`${apiUrl}/telemetry/checkin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vehicle_id: vehicle.vehicle_id,
+          stop_index: vehicle.next_stop_index,
+          otp_code: otpCode,
+          lat: vehicle.next_stop.lat,
+          lng: vehicle.next_stop.lng,
+          source,
+        }),
+      })
+      const data: { detail?: string } = await res.json()
+      if (!res.ok) throw new Error(data.detail || 'Stop check-in was not accepted.')
+      setLiveVehicles(await requestLiveTelemetry(apiUrl))
+    } catch (err: unknown) {
+      setTelemetryError(err instanceof Error ? err.message : 'Stop check-in was not accepted.')
+    } finally {
+      setTelemetryActionLoading(false)
+    }
   }
 
   function copyManifest(manifest: DriverManifest) {
@@ -437,8 +542,106 @@ export default function OptiRouteDispatchPage() {
                 </div>
               )}
             </div>
-            <RouteMap routes={activeEval ? activeEval.routes : []} isBaseline={viewMode === 'baseline'} />
+            <RouteMap
+              routes={activeEval ? activeEval.routes : []}
+              isBaseline={viewMode === 'baseline'}
+              vehicles={liveVehicles}
+            />
           </div>
+
+          <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-200">Live Fleet Status &amp; Checkpoint Drawer</h3>
+                <p className="mt-1 text-[11px] text-slate-400">
+                  GPS and checkpoint status refresh every 15 seconds. Call check-ins work without driver data.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={telemetryActionLoading || liveVehicles.length === 0}
+                  onClick={() => void simulateTelemetry('hardware_gps')}
+                  className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[10px] font-semibold text-emerald-300 disabled:opacity-50"
+                >
+                  🛰️ Simulate GPS
+                </button>
+                <button
+                  type="button"
+                  disabled={telemetryActionLoading || liveVehicles.length === 0}
+                  onClick={() => void simulateTelemetry('dead_reckoning')}
+                  className="rounded-lg border border-orange-500/30 bg-orange-500/10 px-2.5 py-1.5 text-[10px] font-semibold text-orange-300 disabled:opacity-50"
+                >
+                  🧭 Simulate Dead Zone
+                </button>
+                <button
+                  type="button"
+                  disabled={telemetryActionLoading || liveVehicles.length === 0}
+                  onClick={() => void simulateTelemetry('otp_verified')}
+                  className="rounded-lg border border-violet-500/30 bg-violet-500/10 px-2.5 py-1.5 text-[10px] font-semibold text-violet-300 disabled:opacity-50"
+                >
+                  🔐 Simulate OTP
+                </button>
+              </div>
+            </div>
+
+            {telemetryError && (
+              <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-300">
+                {telemetryError}
+              </div>
+            )}
+
+            {liveVehicles.length === 0 ? (
+              <p className="rounded-lg border border-slate-800 bg-slate-950/60 p-4 text-xs text-slate-400">
+                No active vehicle telemetry is available yet. Optimize a dispatch to open its checkpoint manifest.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+                {liveVehicles.map((vehicle) => (
+                  <article
+                    key={vehicle.vehicle_id}
+                    className="space-y-3 rounded-lg border border-slate-800 bg-slate-950/70 p-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-xs font-semibold text-slate-100">{vehicle.vehicle_id}</h4>
+                      <span
+                        className={`rounded-full border px-2.5 py-1 text-[10px] font-medium ${
+                          TRACKING_SOURCE_STYLES[vehicle.source]
+                        }`}
+                      >
+                        {TRACKING_SOURCE_LABELS[vehicle.source]}
+                      </span>
+                    </div>
+                    <div
+                      className={`rounded-md px-2.5 py-1.5 text-[10px] ${
+                        vehicle.alert_flag === 'SIGNAL_LOST_DEAD_ZONE'
+                          ? 'bg-rose-500/10 text-rose-300'
+                          : 'bg-emerald-500/10 text-emerald-300'
+                      }`}
+                    >
+                      {vehicle.alert_flag} · Last update {vehicle.last_seen_sec}s ago
+                    </div>
+                    <div className="grid grid-cols-1 gap-1 text-[10px] text-slate-400 sm:grid-cols-2">
+                      <p>Signal: {vehicle.signal_status}</p>
+                      <p>Battery: {vehicle.battery_status}</p>
+                      <p>
+                        Position: {vehicle.lat.toFixed(4)}, {vehicle.lng.toFixed(4)}
+                      </p>
+                      <p>Next stop: {vehicle.next_stop?.customer ?? 'Route complete'}</p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={telemetryActionLoading || vehicle.next_stop_index === null}
+                      onClick={() => void logStopCheckIn(vehicle)}
+                      className="w-full rounded-lg bg-indigo-600/90 px-3 py-2 text-[11px] font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+                    >
+                      ✓ Log Stop Check-In / Verify OTP
+                    </button>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
 
           {result && result.driver_manifests.length > 0 && (
             <div className="space-y-3">

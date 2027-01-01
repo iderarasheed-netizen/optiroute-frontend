@@ -24,14 +24,40 @@ export type VehicleRoute = {
   stops: RouteStop[]
 }
 
+export type TrackingSource = 'hardware_gps' | 'otp_verified' | 'call_checkin' | 'dead_reckoning'
+
+export type LiveVehicle = {
+  vehicle_id: string
+  lat: number
+  lng: number
+  speed_kmh: number
+  ignition_on: boolean
+  source: TrackingSource
+  last_seen_sec: number
+  alert_flag: 'SIGNAL_LOST_DEAD_ZONE' | 'ON_SCHEDULE'
+  signal_status: string
+  battery_status: string
+  current_stop_index: number
+  next_stop_index: number | null
+  next_stop: { customer: string; lat: number; lng: number } | null
+}
+
 const VEHICLE_COLORS = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#06b6d4']
+const TRACKING_MARKERS: Record<TrackingSource, { color: string; label: string }> = {
+  hardware_gps: { color: '#22c55e', label: 'Live Hardware GPS' },
+  otp_verified: { color: '#8b5cf6', label: 'Customer OTP Checkpoint' },
+  call_checkin: { color: '#f59e0b', label: 'Dispatcher Call Check-In' },
+  dead_reckoning: { color: '#f97316', label: 'Dead-Reckoning Estimate' },
+}
 
 export default function RouteMap({
   routes,
   isBaseline,
+  vehicles = [],
 }: {
   routes: VehicleRoute[]
   isBaseline: boolean
+  vehicles?: LiveVehicle[]
 }) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null)
   const mapInstanceRef = useRef<L.Map | null>(null)
@@ -106,10 +132,30 @@ export default function RouteMap({
       })
     })
 
+    vehicles.forEach((vehicle) => {
+      const markerStyle = TRACKING_MARKERS[vehicle.source]
+      allCoords.push([vehicle.lat, vehicle.lng])
+      const marker = L.circleMarker([vehicle.lat, vehicle.lng], {
+        radius: vehicle.source === 'hardware_gps' ? 11 : 9,
+        fillColor: markerStyle.color,
+        color: vehicle.source === 'dead_reckoning' ? '#f97316' : '#f8fafc',
+        weight: 3,
+        fillOpacity: 1,
+        dashArray: vehicle.source === 'dead_reckoning' ? '4, 4' : undefined,
+      })
+      const popup = document.createElement('div')
+      const title = document.createElement('strong')
+      title.textContent = `${vehicle.vehicle_id} · ${markerStyle.label}`
+      const status = document.createElement('p')
+      status.textContent = `${vehicle.alert_flag} · ${vehicle.last_seen_sec}s since last update`
+      popup.append(title, status)
+      marker.bindPopup(popup).addTo(layerGroup)
+    })
+
     if (allCoords.length > 0) {
       map.fitBounds(L.latLngBounds(allCoords), { padding: [35, 35] })
     }
-  }, [routes, isBaseline])
+  }, [routes, isBaseline, vehicles])
 
   return (
     <div 
