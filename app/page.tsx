@@ -308,7 +308,7 @@ export default function OptiRouteDispatchPage() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="sticky top-0 z-20 border-b border-slate-800 bg-slate-950/95 px-6 py-4 shadow-xl shadow-black/20 backdrop-blur">
+      <header className="sticky top-0 z-[1000] border-b border-slate-800 bg-slate-950/95 px-6 py-4 shadow-xl shadow-black/20 backdrop-blur">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4">
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-500 text-sm font-black text-white shadow-lg shadow-indigo-500/20">
