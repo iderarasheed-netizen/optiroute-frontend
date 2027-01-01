@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "OptiRoute — CVRPTW Fleet & Geospatial Route Optimizer",
+  title: "NaijaRoute | Nationwide Nigerian Fleet Dispatch & Route Optimizer",
   description:
     "Combinatorial vehicle routing solver using Simulated Annealing, 2-Opt local search, and Haversine distance matrices to minimize fleet distance under capacity and time-window constraints.",
 };

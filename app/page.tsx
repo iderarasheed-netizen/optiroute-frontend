@@ -97,7 +97,7 @@ async function requestLiveTelemetry(apiUrl: string): Promise<LiveVehicle[]> {
   return data.vehicles
 }
 
-export default function OptiRouteDispatchPage() {
+export default function NaijaRouteDispatchPage() {
   const [depotLandmark, setDepotLandmark] = useState('Ikeja')
   const [ordersText, setOrdersText] = useState('')
   const [vehicleCapacity, setVehicleCapacity] = useState(100)
@@ -312,11 +312,11 @@ export default function OptiRouteDispatchPage() {
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4">
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-500 text-sm font-black text-white shadow-lg shadow-indigo-500/20">
-              OR
+              NR
             </div>
             <div className="min-w-0">
               <h1 className="text-xl font-bold tracking-tight">
-                Nigeria Fleet <span className="text-indigo-400">Control Tower</span>
+                NaijaRoute <span className="text-indigo-400">— Nigeria Fleet Control Tower</span>
               </h1>
               <p className="mt-1 text-[11px] text-slate-400">
                 140+ Nigerian Cities &amp; Hubs • Multi-Vehicle CVRPTW Solver • WhatsApp Voice-Nav Manifests
